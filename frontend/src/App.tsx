@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Compass } from "lucide-react";
-import { analyzePlacePhoto, fetchPlaces, verifyPlace } from "./api";
+import {
+  analyzePlaceByName,
+  analyzePlacePhoto,
+  analyzePlaceTimeOfDay,
+  fetchPlaces,
+  verifyPlace,
+} from "./api";
 import { MapPanel } from "./components/MapPanel";
 import { PlaceDetailCard } from "./components/PlaceDetailCard";
 import { UploadForm } from "./components/UploadForm";
@@ -36,7 +41,7 @@ export const App: React.FC = () => {
       .catch((err) => {
         if (!active) return;
         setAnalyzeError(
-          err instanceof Error ? err.message : "Failed to load map places."
+          err instanceof Error ? err.message : "Failed to load places."
         );
       })
       .finally(() => {
@@ -51,7 +56,7 @@ export const App: React.FC = () => {
     places.find((p) => p.id === selectedPlaceId) ?? places[0] ?? null;
 
   const handleAnalyze = async (payload: {
-    file: File;
+    file: File | null;
     name: string;
     timeOfDay: TimeOfDay;
     lat: number;
@@ -60,16 +65,28 @@ export const App: React.FC = () => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
     try {
-      const created = await analyzePlacePhoto(payload);
+      const created = payload.file
+        ? await analyzePlacePhoto({
+            file: payload.file,
+            name: payload.name,
+            timeOfDay: payload.timeOfDay,
+            lat: payload.lat,
+            lng: payload.lng,
+          })
+        : await analyzePlaceByName({
+            placeName: payload.name,
+            timeOfDay: payload.timeOfDay,
+          });
       setPlaces((prev) => [created, ...prev]);
       setSelectedPlaceId(created.id);
+      setDraftCoords({ lat: created.lat, lng: created.lng });
       setIsPickingOnMap(false);
       setActiveFilter("all");
     } catch (err) {
       const message =
         err instanceof Error
           ? err.message
-          : "Photo analysis failed. Please try again.";
+          : "Place analysis failed. Please try again.";
       setAnalyzeError(message);
       throw err;
     } finally {
@@ -87,6 +104,16 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleAnalyzeTimeOfDay = async (
+    placeId: string,
+    timeOfDay: TimeOfDay
+  ) => {
+    const updated = await analyzePlaceTimeOfDay(placeId, timeOfDay);
+    setPlaces((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item))
+    );
+  };
+
   const handleMapPick = (coords: Coordinates) => {
     setDraftCoords(coords);
     setIsPickingOnMap(false);
@@ -94,45 +121,36 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink lg:h-screen lg:flex-row lg:overflow-hidden">
-      {/* Left Civic Panel */}
-      <aside className="panel-scroll flex w-full shrink-0 flex-col border-b border-border bg-paper lg:h-full lg:w-[400px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
-        {/* Brand Header */}
-        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-paper/95 px-5 py-3.5 backdrop-blur-sm">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-forest text-paper shadow-sm">
-              <Compass className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-ink">
-                AccessAble
-              </h1>
-              <p className="text-[11px] text-muted">
-                Accessibility &amp; Safety Map
-              </p>
-            </div>
-          </div>
-          <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-forest">
-            Pune
-          </span>
+      {/* Left Editorial Panel */}
+      <aside className="panel-scroll flex w-full shrink-0 flex-col border-b border-hairline bg-paper lg:h-full lg:w-[400px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <header className="sticky top-0 z-10 flex items-baseline justify-between border-b border-hairline bg-paper/95 px-6 py-4 backdrop-blur-sm">
+          <h1 className="text-base font-semibold tracking-tight text-forest">
+            AccessAble
+          </h1>
+          <span className="font-mono text-[11px] text-muted">Pune</span>
         </header>
 
-        {/* Main Left Stack */}
-        <div className="flex flex-1 flex-col gap-4 p-4">
-          <UploadForm
-            coordinates={draftCoords}
-            isPickingOnMap={isPickingOnMap}
-            onTogglePickOnMap={() => setIsPickingOnMap((prev) => !prev)}
-            onAnalyze={handleAnalyze}
-            isAnalyzing={isAnalyzing}
-            errorMessage={analyzeError}
-            onClearError={() => setAnalyzeError(null)}
-          />
+        <div className="divide-y divide-hairline">
+          <div className="px-6 py-6">
+            <UploadForm
+              coordinates={draftCoords}
+              isPickingOnMap={isPickingOnMap}
+              onTogglePickOnMap={() => setIsPickingOnMap((prev) => !prev)}
+              onAnalyze={handleAnalyze}
+              isAnalyzing={isAnalyzing}
+              errorMessage={analyzeError}
+              onClearError={() => setAnalyzeError(null)}
+            />
+          </div>
 
-          <PlaceDetailCard
-            place={selectedPlace}
-            isLoading={isLoadingPlaces}
-            onVerify={handleVerify}
-          />
+          <div className="px-6 py-6">
+            <PlaceDetailCard
+              place={selectedPlace}
+              isLoading={isLoadingPlaces}
+              onVerify={handleVerify}
+              onAnalyzeTimeOfDay={handleAnalyzeTimeOfDay}
+            />
+          </div>
         </div>
       </aside>
 

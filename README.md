@@ -3,7 +3,7 @@
 An accessibility and safety map of public places powered by real photo analysis using the Gemini API (`gemini-2.5-flash` with Structured JSON Output), packaged in a single Cloud Run–ready Docker container.
 
 ## Stack
-- **Backend:** FastAPI + Uvicorn + SQLite + `google-genai` SDK
+- **Backend:** FastAPI + Uvicorn + SQLite + `google-genai` SDK + Pillow & OpenCV (`opencv-python-headless` for EXIF stripping and best-effort face blurring)
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS + Leaflet (OpenStreetMap)
 - **Container:** Multi-stage `Dockerfile` serving `/api/*` and the built React `dist/` bundle on `$PORT` (default `8080`)
 
@@ -53,4 +53,5 @@ gcloud run deploy accessable \
 - `GET /api/health` — Health check (`{"status": "ok"}`)
 - `GET /api/places` — List all mapped places (pre-seeded with 4 Pune locations on first run)
 - `POST /api/analyze` — Analyze an uploaded photo (`file`, `name`, `time_of_day`, `lat`, `lng`) with Gemini and save the pin (returns `503` if `GEMINI_API_KEY` is not configured)
+- `POST /api/analyze-place` — Look up a place by name via Google Places API (New) (`GOOGLE_MAPS_API_KEY`) and analyze its accessibility/safety with Gemini without requiring a photo upload
 - `POST /api/places/{id}/verify` — Increment `confirm` or `dispute` community verification counts

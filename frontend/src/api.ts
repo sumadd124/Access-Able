@@ -54,6 +54,44 @@ export async function analyzePlacePhoto(params: {
   return res.json();
 }
 
+export async function analyzePlaceByName(params: {
+  placeName: string;
+  timeOfDay: TimeOfDay;
+}): Promise<Place> {
+  const res = await fetch("/api/analyze-place", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      place_name: params.placeName,
+      time_of_day: params.timeOfDay,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new ApiError(await parseErrorMessage(res), res.status);
+  }
+  return res.json();
+}
+
+export async function analyzePlaceTimeOfDay(
+  placeId: string,
+  timeOfDay: TimeOfDay
+): Promise<Place> {
+  const res = await fetch(
+    `/api/places/${encodeURIComponent(placeId)}/analyze-time-of-day`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ time_of_day: timeOfDay }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new ApiError(await parseErrorMessage(res), res.status);
+  }
+  return res.json();
+}
+
 export async function verifyPlace(
   placeId: string,
   action: "confirm" | "dispute"

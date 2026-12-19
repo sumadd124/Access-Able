@@ -9,14 +9,34 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.database import create_place, init_db, list_places, verify_place
+from backend.database import (
+    create_place,
+    get_place_record,
+    init_db,
+    list_places,
+    save_time_of_day_report,
+    verify_place,
+)
 from backend.gemini_service import (
     ApiKeyMissingError,
     InvalidImageError,
+    analyze_place_from_maps,
     analyze_place_photo,
+    analyze_time_of_day_variant,
     prepare_image_for_analysis,
 )
-from backend.schemas import PlaceOut, VerifyRequest
+from backend.maps_service import (
+    MapsKeyMissingError,
+    PlaceNotFoundError,
+    lookup_place_details,
+)
+from backend.schemas import (
+    AnalyzePlaceRequest,
+    AnalyzeTimeOfDayRequest,
+    PlaceOut,
+    TimeOfDayReport,
+    VerifyRequest,
+)
 
 # Load .env for local development without overriding existing environment variables
 load_dotenv(override=False)
@@ -83,7 +103,9 @@ async def analyze_photo(
         raise HTTPException(status_code=400, detail="Place name is required.")
 
     if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
-        raise HTTPException(status_code=400, detail="Coordinates are out of valid range.")
+        raise HTTPException(
+            status_code=400, detail="Coordinates are out of valid range."
+        )
 
     raw_bytes = await file.read()
     if not raw_bytes:
@@ -119,14 +141,159 @@ async def analyze_photo(
         lat=lat,
         lng=lng,
         time_of_day=time_of_day,
-        access_score=result.access_score,
-        safety_score=result.safety_score,
-        accessibility_flags=result.accessibility_flags,
-        safety_flags=result.safety_flags,
+        available=result.available,
+        missing=result.missing,
         summary=result.summary,
-        image_preview=preview_data_url,
+        images=[preview_data_url],
     )
     return saved
+
+
+@app.post("/api/analyze-place", response_model=PlaceOut, status_code=201)
+def analyze_place_by_name(payload: AnalyzePlaceRequest) -> PlaceOut:
+    cleaned_name = payload.place_name.strip()
+    if not cleaned_name:
+        raise HTTPException(status_code=400, detail="Place name is required.")
+
+    if not os.environ.get("GOOGLE_MAPS_API_KEY", "").strip():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "GOOGLE_MAPS_API_KEY is not configured — upload a photo instead."
+            },
+        )
+
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "GEMINI_API_KEY is not configured."},
+        )
+
+    try:
+        place_info = lookup_place_details(cleaned_name)
+    except MapsKeyMissingError as exc:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+    except PlaceNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Google Places lookup failed: {exc}",
+        ) from exc
+
+    clean_first_bytes = None
+    first_mime_type = "image/jpeg"
+    sanitized_previews: list[str] = []
+
+    for idx, raw_photo in enumerate(place_info.photo_bytes_list):
+        try:
+            clean_b, mime_t, preview_url = prepare_image_for_analysis(raw_photo)
+            sanitized_previews.append(preview_url)
+            if idx == 0:
+                clean_first_bytes = clean_b
+                first_mime_type = mime_t
+        except InvalidImageError:
+            continue
+
+    try:
+        result = analyze_place_from_maps(
+            place_name=place_info.display_name,
+            formatted_address=place_info.formatted_address,
+            time_of_day=payload.time_of_day,
+            accessibility_options=place_info.accessibility_options,
+            review_snippets=place_info.review_snippets,
+            image_bytes=clean_first_bytes,
+            mime_type=first_mime_type,
+        )
+    except ApiKeyMissingError:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "GEMINI_API_KEY is not configured."},
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini analysis failed: {exc}",
+        ) from exc
+
+    saved = create_place(
+        name=place_info.display_name,
+        lat=place_info.lat,
+        lng=place_info.lng,
+        time_of_day=payload.time_of_day,
+        available=result.available,
+        missing=result.missing,
+        summary=result.summary,
+        images=sanitized_previews,
+        maps_metadata={
+            "formatted_address": place_info.formatted_address,
+            "accessibility_options": place_info.accessibility_options,
+            "review_snippets": place_info.review_snippets,
+        },
+    )
+    return saved
+
+
+@app.post("/api/places/{place_id}/analyze-time-of-day", response_model=PlaceOut)
+def analyze_place_time_of_day(
+    place_id: str, payload: AnalyzeTimeOfDayRequest
+) -> PlaceOut:
+    record = get_place_record(place_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Place not found.")
+
+    place, metadata = record
+
+    # Return immediately if this time-of-day report is already cached
+    if payload.time_of_day == "Day" and place.day_report is not None:
+        return place
+    if payload.time_of_day == "Night" and place.night_report is not None:
+        return place
+
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "GEMINI_API_KEY is not configured."},
+        )
+
+    existing_summary = (
+        place.day_report.summary
+        if place.day_report
+        else place.night_report.summary
+        if place.night_report
+        else place.summary
+    )
+
+    try:
+        result = analyze_time_of_day_variant(
+            place_name=place.name,
+            formatted_address=metadata.get("formatted_address", ""),
+            target_time_of_day=payload.time_of_day,
+            accessibility_options=metadata.get("accessibility_options") or {},
+            review_snippets=metadata.get("review_snippets") or [],
+            stored_images=place.images,
+            existing_summary=existing_summary,
+        )
+    except ApiKeyMissingError:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "GEMINI_API_KEY is not configured."},
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini analysis failed: {exc}",
+        ) from exc
+
+    report = TimeOfDayReport(
+        available=result.available,
+        missing=result.missing,
+        summary=result.summary,
+    )
+    updated = save_time_of_day_report(place_id, payload.time_of_day, report)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Place not found.")
+    return updated
 
 
 @app.post("/api/places/{place_id}/verify", response_model=PlaceOut)

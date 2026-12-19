@@ -5,12 +5,12 @@ export default {
     extend: {
       colors: {
         paper: "#F7F5EE",
-        surface: "#FCFBF7",
+        surface: "#FAF8F3",
         forest: "#143629",
-        "forest-hover": "#1D4D3B",
-        ink: "#161D1A",
-        muted: "#55605B",
-        border: "#E4E0D5",
+        "forest-hover": "#1D4A38",
+        ink: "#1A1A1A",
+        muted: "#5C635E",
+        hairline: "#D8D4C8",
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],

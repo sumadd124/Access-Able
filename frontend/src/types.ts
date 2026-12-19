@@ -1,18 +1,9 @@
 export type TimeOfDay = "Day" | "Night";
 
-export type AccessibilityStatus = "good" | "warning" | "barrier";
-export type SafetyStatus = "good" | "warning" | "risk";
-
-export interface AccessibilityFlag {
-  label: string;
-  status: AccessibilityStatus;
-  detail: string;
-}
-
-export interface SafetyFlag {
-  label: string;
-  status: SafetyStatus;
-  detail: string;
+export interface TimeOfDayReport {
+  available: string[];
+  missing: string[];
+  summary: string;
 }
 
 export interface Place {
@@ -21,15 +12,16 @@ export interface Place {
   lat: number;
   lng: number;
   time_of_day: TimeOfDay;
-  access_score: number;
-  safety_score: number;
-  accessibility_flags: AccessibilityFlag[];
-  safety_flags: SafetyFlag[];
+  available: string[];
+  missing: string[];
   summary: string;
+  day_report?: TimeOfDayReport | null;
+  night_report?: TimeOfDayReport | null;
   confirm_count: number;
   dispute_count: number;
   created_at: string;
   image_preview?: string | null;
+  images?: string[];
 }
 
 export type MapFilter = "all" | "step-free" | "well-lit";
@@ -39,12 +31,20 @@ export interface Coordinates {
   lng: number;
 }
 
-export function getCombinedScore(place: Pick<Place, "access_score" | "safety_score">): number {
-  return Math.round((place.access_score + place.safety_score) / 2);
+const STEP_FREE_REGEX =
+  /\b(ramp|step-free|step free|lift|elevator|level|dropped curb|curb cut)\b/i;
+const WELL_LIT_REGEX = /\b(light|lit|lamp|led|illuminat|bright)\b/i;
+
+export function hasStepFreeFeature(place: Place): boolean {
+  return place.available.some((item) => STEP_FREE_REGEX.test(item));
 }
 
-export function getScoreTier(score: number): "emerald" | "amber" | "rose" {
-  if (score >= 75) return "emerald";
-  if (score >= 45) return "amber";
-  return "rose";
+export function isWellLit(place: Place): boolean {
+  return place.available.some((item) => WELL_LIT_REGEX.test(item));
+}
+
+export function getDirectionsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+    `${lat},${lng}`
+  )}&travelmode=walking`;
 }

@@ -1,74 +1,64 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  AlertTriangle,
-  CheckCircle2,
-  MapPin,
+  ArrowUpRight,
+  Images,
+  Loader2,
   Moon,
-  ShieldAlert,
   Sun,
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import {
-  AccessibilityFlag,
-  Place,
-  SafetyFlag,
-  getCombinedScore,
-  getScoreTier,
-} from "../types";
-import { ScoreGauge } from "./ScoreGauge";
+import { Place, TimeOfDay, getDirectionsUrl } from "../types";
+import { LightboxModal } from "./LightboxModal";
 
 interface PlaceDetailCardProps {
   place: Place | null;
   isLoading: boolean;
   onVerify: (placeId: string, action: "confirm" | "dispute") => Promise<void>;
+  onAnalyzeTimeOfDay: (
+    placeId: string,
+    timeOfDay: TimeOfDay
+  ) => Promise<void>;
 }
 
-function getFlagStyle(status: AccessibilityFlag["status"] | SafetyFlag["status"]) {
-  if (status === "good") {
-    return {
-      pill: "border-emerald-200 bg-emerald-50/80 text-emerald-900",
-      dot: "bg-emerald-600",
-      icon: CheckCircle2,
-      iconColor: "text-emerald-700",
-      label: "Good",
-    };
-  }
-  if (status === "warning") {
-    return {
-      pill: "border-amber-200 bg-amber-50/80 text-amber-900",
-      dot: "bg-amber-600",
-      icon: AlertTriangle,
-      iconColor: "text-amber-700",
-      label: "Caution",
-    };
-  }
-  return {
-    pill: "border-rose-200 bg-rose-50/80 text-rose-900",
-    dot: "bg-rose-600",
-    icon: ShieldAlert,
-    iconColor: "text-rose-700",
-    label: status === "barrier" ? "Barrier" : "Risk",
-  };
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toISOString().slice(0, 10);
 }
 
 export const PlaceDetailCard: React.FC<PlaceDetailCardProps> = ({
   place,
   isLoading,
   onVerify,
+  onAnalyzeTimeOfDay,
 }) => {
   const [verifyingAction, setVerifyingAction] = useState<
     "confirm" | "dispute" | null
   >(null);
+  const [activeTab, setActiveTab] = useState<TimeOfDay>("Day");
+  const [loadingTab, setLoadingTab] = useState<TimeOfDay | null>(null);
+  const [tabError, setTabError] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (place) {
+      setActiveTab(place.time_of_day);
+      setLoadingTab(null);
+      setTabError(null);
+      setLightboxIndex(null);
+    }
+  }, [place?.id]);
 
   if (isLoading) {
     return (
-      <div className="space-y-3 rounded-2xl border border-border bg-surface p-4">
-        <div className="h-5 w-2/3 animate-pulse rounded bg-border/70" />
-        <div className="h-3 w-1/2 animate-pulse rounded bg-border/60" />
-        <div className="grid grid-cols-2 gap-3 pt-2">
-          <div className="h-32 animate-pulse rounded-xl bg-border/50" />
-          <div className="h-32 animate-pulse rounded-xl bg-border/50" />
+      <div className="space-y-4 py-2">
+        <div className="h-5 w-2/3 animate-pulse rounded bg-hairline/70" />
+        <div className="h-3 w-1/2 animate-pulse rounded bg-hairline/50" />
+        <div className="space-y-2 pt-3">
+          <div className="h-3 w-full animate-pulse rounded bg-hairline/50" />
+          <div className="h-3 w-5/6 animate-pulse rounded bg-hairline/50" />
+          <div className="h-3 w-4/6 animate-pulse rounded bg-hairline/50" />
         </div>
       </div>
     );
@@ -76,23 +66,65 @@ export const PlaceDetailCard: React.FC<PlaceDetailCardProps> = ({
 
   if (!place) {
     return (
-      <div className="rounded-2xl border border-border bg-surface p-6 text-center">
-        <p className="text-sm font-medium text-ink">Select a pin on the map</p>
+      <div className="py-6">
+        <p className="text-sm font-medium text-ink">No location selected</p>
         <p className="mt-1 text-xs text-muted">
-          Inspect accessibility barriers, lighting conditions, and community verifications.
+          Select a pin on the map to review observed features and barriers.
         </p>
       </div>
     );
   }
 
-  const combined = getCombinedScore(place);
-  const tier = getScoreTier(combined);
-  const tierBadge =
-    tier === "emerald"
-      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-      : tier === "amber"
-      ? "bg-amber-50 text-amber-800 border-amber-200"
-      : "bg-rose-50 text-rose-800 border-rose-200";
+  const gallery =
+    place.images && place.images.length > 0
+      ? place.images
+      : place.image_preview
+      ? [place.image_preview]
+      : [];
+
+  const cachedReport =
+    activeTab === "Day"
+      ? place.day_report ??
+        (place.time_of_day === "Day"
+          ? {
+              available: place.available,
+              missing: place.missing,
+              summary: place.summary,
+            }
+          : null)
+      : place.night_report ??
+        (place.time_of_day === "Night"
+          ? {
+              available: place.available,
+              missing: place.missing,
+              summary: place.summary,
+            }
+          : null);
+
+  const handleTabSwitch = async (target: TimeOfDay) => {
+    setActiveTab(target);
+    setTabError(null);
+
+    const hasCached =
+      target === "Day"
+        ? Boolean(place.day_report || place.time_of_day === "Day")
+        : Boolean(place.night_report || place.time_of_day === "Night");
+
+    if (hasCached) return;
+
+    setLoadingTab(target);
+    try {
+      await onAnalyzeTimeOfDay(place.id, target);
+    } catch (err) {
+      setTabError(
+        err instanceof Error
+          ? err.message
+          : `Could not generate ${target} check.`
+      );
+    } finally {
+      setLoadingTab(null);
+    }
+  };
 
   const handleVerify = async (action: "confirm" | "dispute") => {
     setVerifyingAction(action);
@@ -103,167 +135,209 @@ export const PlaceDetailCard: React.FC<PlaceDetailCardProps> = ({
     }
   };
 
+  const isGeneratingTab = loadingTab === activeTab && !cachedReport;
+
   return (
-    <section className="rounded-2xl border border-border bg-surface p-4 shadow-[0_1px_3px_rgba(20,54,41,0.05)]">
+    <section className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${tierBadge}`}
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Segmented Day check | Night check Pill Toggle */}
+          <div
+            role="tablist"
+            aria-label="Time of day report"
+            className="inline-flex rounded-full border border-hairline p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "Day"}
+              onClick={() => handleTabSwitch("Day")}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                activeTab === "Day"
+                  ? "bg-forest text-paper"
+                  : "text-muted hover:text-ink"
+              }`}
             >
-              Overall {combined}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-paper px-2 py-0.5 text-[11px] font-medium text-muted">
-              {place.time_of_day === "Day" ? (
-                <Sun className="h-3 w-3 text-amber-600" />
-              ) : (
-                <Moon className="h-3 w-3 text-forest" />
-              )}
-              {place.time_of_day}
+              <Sun className="h-3 w-3" />
+              Day check
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "Night"}
+              onClick={() => handleTabSwitch("Night")}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                activeTab === "Night"
+                  ? "bg-forest text-paper"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <Moon className="h-3 w-3" />
+              Night check
+            </button>
+          </div>
+
+          <span className="font-mono text-[11px] text-muted">
+            {formatTimestamp(place.created_at)}
+          </span>
+        </div>
+
+        <h2 className="mt-3 text-lg font-semibold leading-snug tracking-tight text-ink">
+          {place.name}
+        </h2>
+
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[11px] text-muted">
+            {place.lat.toFixed(4)}, {place.lng.toFixed(4)}
+          </span>
+          <a
+            href={getDirectionsUrl(place.lat, place.lng)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-forest underline decoration-forest/40 underline-offset-4 hover:decoration-forest"
+          >
+            Get Directions (Step-Free)
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </div>
+
+      {/* Clickable Location Photo with Slideshow Trigger */}
+      {gallery.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setLightboxIndex(0)}
+          className="group relative block w-full overflow-hidden rounded-lg border border-hairline text-left focus:outline-none focus:ring-2 focus:ring-forest/40"
+        >
+          <img
+            src={gallery[0]}
+            alt={place.name}
+            className="h-44 w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+          />
+          <div className="absolute inset-0 flex items-center justify-center bg-ink/0 transition group-hover:bg-ink/30">
+            <span className="rounded-full bg-paper/95 px-3 py-1 text-xs font-medium text-ink opacity-0 transition group-hover:opacity-100">
+              {gallery.length > 1
+                ? `View ${gallery.length} photos`
+                : "View photo"}
             </span>
           </div>
-          <h3 className="mt-1.5 text-base font-bold leading-snug text-ink">
-            {place.name}
-          </h3>
-          <p className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-muted">
-            <MapPin className="h-3 w-3 shrink-0" />
-            {place.lat.toFixed(4)}, {place.lng.toFixed(4)}
-          </p>
-        </div>
-      </div>
-
-      {/* Uploaded Photo Preview (if available) */}
-      {place.image_preview && (
-        <div className="mt-3 overflow-hidden rounded-xl border border-border">
-          <img
-            src={place.image_preview}
-            alt={place.name}
-            className="h-36 w-full object-cover"
-          />
-        </div>
+          {gallery.length > 1 && (
+            <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-ink/75 px-2 py-0.5 font-mono text-[11px] text-paper">
+              <Images className="h-3 w-3" />1 / {gallery.length}
+            </span>
+          )}
+        </button>
       )}
 
-      {/* Summary */}
-      <p className="mt-3 rounded-xl border border-border/80 bg-white px-3 py-2.5 text-xs leading-relaxed text-ink">
-        {place.summary}
-      </p>
-
-      {/* Dual Score Gauges */}
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        <ScoreGauge
-          label="Access Score"
-          score={place.access_score}
-          subtitle={place.access_score >= 70 ? "Step-Free" : undefined}
-        />
-        <ScoreGauge
-          label="Safety Score"
-          score={place.safety_score}
-          subtitle={place.safety_score >= 70 ? "Well-Lit" : undefined}
-        />
-      </div>
-
-      {/* Accessibility Flags */}
-      <div className="mt-4">
-        <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
-          Accessibility Flags
-        </h4>
-        <div className="space-y-1.5">
-          {place.accessibility_flags.map((flag, idx) => {
-            const style = getFlagStyle(flag.status);
-            const Icon = style.icon;
-            return (
-              <div
-                key={`${flag.label}-${idx}`}
-                className={`rounded-xl border px-2.5 py-2 ${style.pill}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                    <Icon className={`h-3.5 w-3.5 shrink-0 ${style.iconColor}`} />
-                    {flag.label}
-                  </span>
-                  <span className="font-mono text-[10px] uppercase tracking-wide opacity-80">
-                    {style.label}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] leading-snug opacity-90">
-                  {flag.detail}
-                </p>
-              </div>
-            );
-          })}
+      {/* Report Content (or On-Demand Loading State) */}
+      {isGeneratingTab ? (
+        <div className="flex items-center gap-2.5 rounded-lg border border-hairline bg-surface px-4 py-5 text-xs text-muted">
+          <Loader2 className="h-4 w-4 animate-spin text-forest" />
+          <span>Generating {activeTab.toLowerCase()} check with Gemini...</span>
         </div>
-      </div>
-
-      {/* Safety Flags */}
-      <div className="mt-4">
-        <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
-          Safety &amp; Visibility Flags
-        </h4>
-        <div className="space-y-1.5">
-          {place.safety_flags.map((flag, idx) => {
-            const style = getFlagStyle(flag.status);
-            const Icon = style.icon;
-            return (
-              <div
-                key={`${flag.label}-${idx}`}
-                className={`rounded-xl border px-2.5 py-2 ${style.pill}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                    <Icon className={`h-3.5 w-3.5 shrink-0 ${style.iconColor}`} />
-                    {flag.label}
-                  </span>
-                  <span className="font-mono text-[10px] uppercase tracking-wide opacity-80">
-                    {style.label}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] leading-snug opacity-90">
-                  {flag.detail}
-                </p>
-              </div>
-            );
-          })}
+      ) : tabError && !cachedReport ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-300 bg-rose-50/70 px-3 py-2.5 text-xs text-rose-900"
+        >
+          {tabError}
         </div>
-      </div>
+      ) : cachedReport ? (
+        <>
+          <p className="text-sm leading-relaxed text-ink/90">
+            {cachedReport.summary}
+          </p>
 
-      {/* Community Verification */}
-      <div className="mt-4 border-t border-border pt-3.5">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Community Verification
-          </span>
-          <span className="font-mono text-[11px] text-muted">
-            {place.confirm_count + place.dispute_count} votes
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
+          {/* Available List */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-forest">
+              Available
+            </h3>
+            {cachedReport.available.length > 0 ? (
+              <ul className="space-y-2">
+                {cachedReport.available.map((item, idx) => (
+                  <li
+                    key={`avail-${idx}`}
+                    className="flex items-start gap-2.5 text-sm leading-snug text-ink"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-forest"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted">No verified features noted.</p>
+            )}
+          </div>
+
+          {/* Missing List */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Missing
+            </h3>
+            {cachedReport.missing.length > 0 ? (
+              <ul className="space-y-2">
+                {cachedReport.missing.map((item, idx) => (
+                  <li
+                    key={`miss-${idx}`}
+                    className="flex items-start gap-2.5 text-sm leading-snug text-ink/85"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full border border-ink/50 bg-transparent"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted">No major barriers reported.</p>
+            )}
+          </div>
+        </>
+      ) : null}
+
+      {/* Community Verify */}
+      <div className="border-t border-hairline pt-4">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             disabled={verifyingAction !== null}
             onClick={() => handleVerify("confirm")}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-50 disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-xs font-medium text-ink transition hover:border-forest hover:text-forest disabled:opacity-60"
           >
-            <ThumbsUp className="h-3.5 w-3.5 text-emerald-700" />
+            <ThumbsUp className="h-3.5 w-3.5" />
             Confirm
-            <span className="ml-0.5 rounded-md bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] text-emerald-900">
-              {place.confirm_count}
-            </span>
+            <span className="font-mono text-muted">{place.confirm_count}</span>
           </button>
           <button
             type="button"
             disabled={verifyingAction !== null}
             onClick={() => handleVerify("dispute")}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-50 disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-xs font-medium text-ink transition hover:border-ink disabled:opacity-60"
           >
-            <ThumbsDown className="h-3.5 w-3.5 text-rose-700" />
+            <ThumbsDown className="h-3.5 w-3.5" />
             Dispute
-            <span className="ml-0.5 rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] text-rose-900">
-              {place.dispute_count}
-            </span>
+            <span className="font-mono text-muted">{place.dispute_count}</span>
           </button>
         </div>
       </div>
+
+      {/* Fullscreen Lightbox Modal */}
+      {lightboxIndex !== null && gallery.length > 0 && (
+        <LightboxModal
+          images={gallery}
+          activeIndex={lightboxIndex}
+          placeName={place.name}
+          timeOfDay={activeTab}
+          onChangeIndex={setLightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
     </section>
   );
 };
