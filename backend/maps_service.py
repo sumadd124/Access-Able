@@ -39,13 +39,21 @@ class PlaceLookupResult:
     photo_bytes_list: list[bytes] = field(default_factory=list)
 
 
-def lookup_place_details(place_name: str) -> PlaceLookupResult:
-    """Query Google Places API (New) Text Search biased toward Pune, India and fetch up to 5 photos."""
+def lookup_place_details(
+    place_name: str,
+    bias_lat: float | None = None,
+    bias_lng: float | None = None,
+) -> PlaceLookupResult:
+    """Query Google Places API (New) Text Search biased toward given coordinates or Pune, India."""
     api_key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
     if not api_key:
         raise MapsKeyMissingError(
             "GOOGLE_MAPS_API_KEY is not configured — upload a photo instead."
         )
+
+    center_lat = bias_lat if bias_lat is not None else PUNE_CENTER_LAT
+    center_lng = bias_lng if bias_lng is not None else PUNE_CENTER_LNG
+    bias_radius = 2500.0 if (bias_lat is not None and bias_lng is not None) else PUNE_BIAS_RADIUS_METERS
 
     headers = {
         "Content-Type": "application/json",
@@ -58,10 +66,10 @@ def lookup_place_details(place_name: str) -> PlaceLookupResult:
         "locationBias": {
             "circle": {
                 "center": {
-                    "latitude": PUNE_CENTER_LAT,
-                    "longitude": PUNE_CENTER_LNG,
+                    "latitude": center_lat,
+                    "longitude": center_lng,
                 },
-                "radius": PUNE_BIAS_RADIUS_METERS,
+                "radius": bias_radius,
             }
         },
     }
@@ -125,3 +133,73 @@ def lookup_place_details(place_name: str) -> PlaceLookupResult:
         review_snippets=review_snippets,
         photo_bytes_list=photo_bytes_list,
     )
+
+
+def reverse_geocode_coords(lat: float, lng: float) -> tuple[str, str]:
+    """Resolve (lat, lng) to (short_place_name, formatted_address) via Google Geocoding API or Nominatim fallback."""
+    api_key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+
+    with httpx.Client(timeout=8.0) as client:
+        if api_key:
+            try:
+                resp = client.get(
+                    "https://maps.googleapis.com/maps/api/geocode/json",
+                    params={"latlng": f"{lat},{lng}", "key": api_key},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    results = data.get("results") or []
+                    if results:
+                        top = results[0]
+                        formatted = (top.get("formatted_address") or "").strip()
+                        components = top.get("address_components") or []
+                        parts: list[str] = []
+                        for wanted in (
+                            "premise",
+                            "point_of_interest",
+                            "route",
+                            "sublocality_level_1",
+                            "locality",
+                        ):
+                            for comp in components:
+                                if wanted in (comp.get("types") or []):
+                                    text = (comp.get("long_name") or "").strip()
+                                    if text and text not in parts:
+                                        parts.append(text)
+                                    break
+                            if len(parts) >= 2:
+                                break
+                        short_name = ", ".join(parts) if parts else formatted.split(",")[0].strip()
+                        if short_name:
+                            return short_name, formatted
+            except httpx.HTTPError:
+                pass
+
+        # Free OpenStreetMap Nominatim fallback
+        try:
+            resp = client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"format": "jsonv2", "lat": lat, "lon": lng, "zoom": 17},
+                headers={"User-Agent": "AccessAble/1.0 (civic-accessibility-map)"},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                display = (data.get("display_name") or "").strip()
+                name = (data.get("name") or "").strip()
+                addr = data.get("address") or {}
+                road = addr.get("road") or addr.get("pedestrian") or addr.get("footway") or ""
+                area = addr.get("suburb") or addr.get("neighbourhood") or addr.get("city") or addr.get("town") or ""
+                if name and area and name != area:
+                    return f"{name}, {area}", display
+                if name:
+                    return name, display
+                if road and area:
+                    return f"{road}, {area}", display
+                if road:
+                    return road, display
+                if display:
+                    return ", ".join(p.strip() for p in display.split(",")[:2]), display
+        except httpx.HTTPError:
+            pass
+
+    return f"Pinned Location ({lat:.4f}, {lng:.4f})", ""

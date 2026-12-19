@@ -4,6 +4,9 @@ import { Coordinates, TimeOfDay } from "../types";
 
 interface UploadFormProps {
   coordinates: Coordinates;
+  placeName: string;
+  onPlaceNameChange: (name: string) => void;
+  isResolvingName: boolean;
   isPickingOnMap: boolean;
   onTogglePickOnMap: () => void;
   onAnalyze: (payload: {
@@ -20,6 +23,9 @@ interface UploadFormProps {
 
 export const UploadForm: React.FC<UploadFormProps> = ({
   coordinates,
+  placeName,
+  onPlaceNameChange,
+  isResolvingName,
   isPickingOnMap,
   onTogglePickOnMap,
   onAnalyze,
@@ -29,7 +35,6 @@ export const UploadForm: React.FC<UploadFormProps> = ({
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [name, setName] = useState("");
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>("Day");
   const [isDragging, setIsDragging] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -71,9 +76,9 @@ export const UploadForm: React.FC<UploadFormProps> = ({
     setLocalError(null);
     onClearError();
 
-    const trimmedName = name.trim();
+    const trimmedName = placeName.trim();
     if (!trimmedName) {
-      setLocalError("Enter a place name.");
+      setLocalError("Enter a place name or click a spot on the map.");
       return;
     }
 
@@ -86,7 +91,6 @@ export const UploadForm: React.FC<UploadFormProps> = ({
         lng: coordinates.lng,
       });
       setFile(null);
-      setName("");
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -205,16 +209,25 @@ export const UploadForm: React.FC<UploadFormProps> = ({
       </p>
 
       {/* Place Name */}
-      <input
-        type="text"
-        value={name}
-        onChange={(e) => {
-          setName(e.target.value);
-          if (localError) setLocalError(null);
-        }}
-        placeholder="Place name (e.g., Deccan Bus Stop)"
-        className="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus:border-forest focus:outline-none"
-      />
+      <div className="relative">
+        <input
+          type="text"
+          value={placeName}
+          onChange={(e) => {
+            onPlaceNameChange(e.target.value);
+            if (localError) setLocalError(null);
+          }}
+          placeholder={
+            isResolvingName
+              ? "Looking up address..."
+              : "Place name (or click anywhere on map)"
+          }
+          className="w-full rounded-lg border border-hairline bg-surface px-3 py-2 pr-8 text-sm text-ink placeholder:text-muted/70 focus:border-forest focus:outline-none"
+        />
+        {isResolvingName && (
+          <Loader2 className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-forest" />
+        )}
+      </div>
 
       {/* Coordinates Row */}
       <div className="flex items-center justify-between gap-2">

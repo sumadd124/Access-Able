@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   analyzePlaceByName,
   analyzePlacePhoto,
   analyzePlaceTimeOfDay,
   fetchPlaces,
+  reverseGeocode,
   verifyPlace,
 } from "./api";
 import { LandingPage } from "./components/LandingPage";
@@ -25,7 +26,11 @@ export const App: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<MapFilter>("all");
 
   const [draftCoords, setDraftCoords] = useState<Coordinates>(DEFAULT_COORDS);
+  const [droppedPin, setDroppedPin] = useState<Coordinates | null>(null);
+  const [placeName, setPlaceName] = useState("");
+  const [isResolvingName, setIsResolvingName] = useState(false);
   const [isPickingOnMap, setIsPickingOnMap] = useState(false);
+  const geocodeReqRef = useRef(0);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
@@ -78,10 +83,15 @@ export const App: React.FC = () => {
         : await analyzePlaceByName({
             placeName: payload.name,
             timeOfDay: payload.timeOfDay,
+            ...(droppedPin
+              ? { lat: droppedPin.lat, lng: droppedPin.lng }
+              : {}),
           });
       setPlaces((prev) => [created, ...prev]);
       setSelectedPlaceId(created.id);
       setDraftCoords({ lat: created.lat, lng: created.lng });
+      setDroppedPin(null);
+      setPlaceName("");
       setIsPickingOnMap(false);
       setActiveFilter("all");
     } catch (err) {
@@ -116,9 +126,30 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleMapPick = (coords: Coordinates) => {
+  const handleMapPick = async (coords: Coordinates) => {
     setDraftCoords(coords);
+    setDroppedPin(coords);
     setIsPickingOnMap(false);
+    setAnalyzeError(null);
+
+    const reqId = ++geocodeReqRef.current;
+    setIsResolvingName(true);
+    try {
+      const resolved = await reverseGeocode(coords.lat, coords.lng);
+      if (geocodeReqRef.current === reqId && resolved.name) {
+        setPlaceName(resolved.name);
+      }
+    } catch {
+      if (geocodeReqRef.current === reqId) {
+        setPlaceName(
+          `Pinned Location (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`
+        );
+      }
+    } finally {
+      if (geocodeReqRef.current === reqId) {
+        setIsResolvingName(false);
+      }
+    }
   };
 
   const handleOpenMap = () => {
@@ -149,6 +180,9 @@ export const App: React.FC = () => {
           <div className="px-6 py-6">
             <UploadForm
               coordinates={draftCoords}
+              placeName={placeName}
+              onPlaceNameChange={setPlaceName}
+              isResolvingName={isResolvingName}
               isPickingOnMap={isPickingOnMap}
               onTogglePickOnMap={() => setIsPickingOnMap((prev) => !prev)}
               onAnalyze={handleAnalyze}
@@ -178,7 +212,8 @@ export const App: React.FC = () => {
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
           isPickingOnMap={isPickingOnMap}
-          draftCoords={draftCoords}
+          onCancelPick={() => setIsPickingOnMap(false)}
+          droppedPin={droppedPin}
           onMapPick={handleMapPick}
         />
       </main>

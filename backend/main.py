@@ -29,11 +29,13 @@ from backend.maps_service import (
     MapsKeyMissingError,
     PlaceNotFoundError,
     lookup_place_details,
+    reverse_geocode_coords,
 )
 from backend.schemas import (
     AnalyzePlaceRequest,
     AnalyzeTimeOfDayRequest,
     PlaceOut,
+    ReverseGeocodeResponse,
     TimeOfDayReport,
     VerifyRequest,
 )
@@ -82,6 +84,21 @@ def health_check() -> dict[str, str]:
 @app.get("/api/places", response_model=list[PlaceOut])
 def get_places() -> list[PlaceOut]:
     return list_places()
+
+
+@app.get("/api/reverse-geocode", response_model=ReverseGeocodeResponse)
+def reverse_geocode_endpoint(lat: float, lng: float) -> ReverseGeocodeResponse:
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+        raise HTTPException(
+            status_code=400, detail="Coordinates are out of valid range."
+        )
+    name, formatted_address = reverse_geocode_coords(lat, lng)
+    return ReverseGeocodeResponse(
+        name=name,
+        formatted_address=formatted_address,
+        lat=lat,
+        lng=lng,
+    )
 
 
 @app.post("/api/analyze", response_model=PlaceOut, status_code=201)
@@ -155,7 +172,16 @@ def analyze_place_by_name(payload: AnalyzePlaceRequest) -> PlaceOut:
     if not cleaned_name:
         raise HTTPException(status_code=400, detail="Place name is required.")
 
-    if not os.environ.get("GOOGLE_MAPS_API_KEY", "").strip():
+    has_pinned_coords = payload.lat is not None and payload.lng is not None
+    if has_pinned_coords:
+        assert payload.lat is not None and payload.lng is not None
+        if not (-90.0 <= payload.lat <= 90.0 and -180.0 <= payload.lng <= 180.0):
+            raise HTTPException(
+                status_code=400, detail="Coordinates are out of valid range."
+            )
+
+    maps_key_configured = bool(os.environ.get("GOOGLE_MAPS_API_KEY", "").strip())
+    if not maps_key_configured and not has_pinned_coords:
         return JSONResponse(
             status_code=503,
             content={
@@ -169,23 +195,49 @@ def analyze_place_by_name(payload: AnalyzePlaceRequest) -> PlaceOut:
             content={"detail": "GEMINI_API_KEY is not configured."},
         )
 
-    try:
-        place_info = lookup_place_details(cleaned_name)
-    except MapsKeyMissingError as exc:
-        return JSONResponse(status_code=503, content={"detail": str(exc)})
-    except PlaceNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Google Places lookup failed: {exc}",
-        ) from exc
+    display_name = cleaned_name
+    formatted_address = ""
+    resolved_lat = payload.lat
+    resolved_lng = payload.lng
+    accessibility_options: dict = {}
+    review_snippets: list[str] = []
+    photo_bytes_list: list[bytes] = []
+
+    if maps_key_configured:
+        try:
+            place_info = lookup_place_details(
+                cleaned_name,
+                bias_lat=payload.lat,
+                bias_lng=payload.lng,
+            )
+            display_name = place_info.display_name
+            formatted_address = place_info.formatted_address
+            accessibility_options = place_info.accessibility_options
+            review_snippets = place_info.review_snippets
+            photo_bytes_list = place_info.photo_bytes_list
+            if not has_pinned_coords:
+                resolved_lat = place_info.lat
+                resolved_lng = place_info.lng
+        except MapsKeyMissingError as exc:
+            if not has_pinned_coords:
+                return JSONResponse(status_code=503, content={"detail": str(exc)})
+        except PlaceNotFoundError as exc:
+            if not has_pinned_coords:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            if not has_pinned_coords:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Google Places lookup failed: {exc}",
+                ) from exc
+
+    assert resolved_lat is not None and resolved_lng is not None
 
     clean_first_bytes = None
     first_mime_type = "image/jpeg"
     sanitized_previews: list[str] = []
 
-    for idx, raw_photo in enumerate(place_info.photo_bytes_list):
+    for idx, raw_photo in enumerate(photo_bytes_list):
         try:
             clean_b, mime_t, preview_url = prepare_image_for_analysis(raw_photo)
             sanitized_previews.append(preview_url)
@@ -197,11 +249,11 @@ def analyze_place_by_name(payload: AnalyzePlaceRequest) -> PlaceOut:
 
     try:
         result = analyze_place_from_maps(
-            place_name=place_info.display_name,
-            formatted_address=place_info.formatted_address,
+            place_name=display_name,
+            formatted_address=formatted_address or f"{resolved_lat:.4f}, {resolved_lng:.4f}",
             time_of_day=payload.time_of_day,
-            accessibility_options=place_info.accessibility_options,
-            review_snippets=place_info.review_snippets,
+            accessibility_options=accessibility_options,
+            review_snippets=review_snippets,
             image_bytes=clean_first_bytes,
             mime_type=first_mime_type,
         )
@@ -217,18 +269,18 @@ def analyze_place_by_name(payload: AnalyzePlaceRequest) -> PlaceOut:
         ) from exc
 
     saved = create_place(
-        name=place_info.display_name,
-        lat=place_info.lat,
-        lng=place_info.lng,
+        name=display_name,
+        lat=resolved_lat,
+        lng=resolved_lng,
         time_of_day=payload.time_of_day,
         available=result.available,
         missing=result.missing,
         summary=result.summary,
         images=sanitized_previews,
         maps_metadata={
-            "formatted_address": place_info.formatted_address,
-            "accessibility_options": place_info.accessibility_options,
-            "review_snippets": place_info.review_snippets,
+            "formatted_address": formatted_address,
+            "accessibility_options": accessibility_options,
+            "review_snippets": review_snippets,
         },
     )
     return saved

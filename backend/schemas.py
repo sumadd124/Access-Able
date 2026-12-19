@@ -59,6 +59,15 @@ class PlaceOut(BaseModel):
 class AnalyzePlaceRequest(BaseModel):
     place_name: str = Field(min_length=1, max_length=200)
     time_of_day: Literal["Day", "Night"] = "Day"
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class ReverseGeocodeResponse(BaseModel):
+    name: str
+    formatted_address: str = ""
+    lat: float
+    lng: float
 
 
 class AnalyzeTimeOfDayRequest(BaseModel):

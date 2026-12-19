@@ -57,6 +57,8 @@ export async function analyzePlacePhoto(params: {
 export async function analyzePlaceByName(params: {
   placeName: string;
   timeOfDay: TimeOfDay;
+  lat?: number;
+  lng?: number;
 }): Promise<Place> {
   const res = await fetch("/api/analyze-place", {
     method: "POST",
@@ -64,9 +66,25 @@ export async function analyzePlaceByName(params: {
     body: JSON.stringify({
       place_name: params.placeName,
       time_of_day: params.timeOfDay,
+      ...(params.lat !== undefined && params.lng !== undefined
+        ? { lat: params.lat, lng: params.lng }
+        : {}),
     }),
   });
 
+  if (!res.ok) {
+    throw new ApiError(await parseErrorMessage(res), res.status);
+  }
+  return res.json();
+}
+
+export async function reverseGeocode(
+  lat: number,
+  lng: number
+): Promise<{ name: string; formatted_address: string; lat: number; lng: number }> {
+  const res = await fetch(
+    `/api/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`
+  );
   if (!res.ok) {
     throw new ApiError(await parseErrorMessage(res), res.status);
   }

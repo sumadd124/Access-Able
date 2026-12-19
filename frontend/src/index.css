@@ -21,6 +21,10 @@
   z-index: 0;
 }
 
+.leaflet-container.picking-cursor {
+  cursor: crosshair !important;
+}
+
 .leaflet-control-zoom {
   border: 1px solid #d8d4c8 !important;
   box-shadow: none !important;

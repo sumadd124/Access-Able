@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import {
   MapContainer,
@@ -24,7 +24,8 @@ interface MapPanelProps {
   activeFilter: MapFilter;
   onFilterChange: (filter: MapFilter) => void;
   isPickingOnMap: boolean;
-  draftCoords: Coordinates;
+  onCancelPick: () => void;
+  droppedPin: Coordinates | null;
   onMapPick: (coords: Coordinates) => void;
 }
 
@@ -76,33 +77,46 @@ function createNeutralMarkerIcon(
   });
 }
 
-function createDraftPinIcon(): L.DivIcon {
+function createDroppedPinIcon(): L.DivIcon {
   return L.divIcon({
     className: "accessable-pin",
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
+    iconSize: [30, 38],
+    iconAnchor: [15, 36],
+    popupAnchor: [0, -32],
     html: `
-      <div style="
-        width: 18px;
-        height: 18px;
-        border-radius: 9999px;
-        background: #143629;
-        border: 3px solid #F7F5EE;
-        box-shadow: 0 0 0 3px rgba(20, 54, 41, 0.25);
-      "></div>
+      <div style="display: flex; flex-direction: column; align-items: center;">
+        <div style="
+          width: 24px;
+          height: 24px;
+          border-radius: 9999px;
+          background: #143629;
+          border: 3px solid #F7F5EE;
+          box-shadow: 0 0 0 3px rgba(20, 54, 41, 0.28), 0 3px 8px rgba(20, 54, 41, 0.25);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        ">
+          <div style="width: 6px; height: 6px; border-radius: 9999px; background: #F7F5EE;"></div>
+        </div>
+        <div style="
+          width: 0;
+          height: 0;
+          margin-top: -2px;
+          border-left: 5px solid transparent;
+          border-right: 5px solid transparent;
+          border-top: 8px solid #143629;
+        "></div>
+      </div>
     `,
   });
 }
 
 const MapClickHandler: React.FC<{
-  enabled: boolean;
   onPick: (coords: Coordinates) => void;
-}> = ({ enabled, onPick }) => {
+}> = ({ onPick }) => {
   useMapEvents({
     click(e) {
-      if (enabled) {
-        onPick({ lat: e.latlng.lat, lng: e.latlng.lng });
-      }
+      onPick({ lat: e.latlng.lat, lng: e.latlng.lng });
     },
   });
   return null;
@@ -110,12 +124,22 @@ const MapClickHandler: React.FC<{
 
 const FlyToSelected: React.FC<{ place: Place | null }> = ({ place }) => {
   const map = useMap();
+  const lastFlewIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!place) return;
+    // Only fly when the user explicitly selects a different saved pin;
+    // never snap back to Pune when panning/zooming elsewhere.
+    if (lastFlewIdRef.current === place.id) return;
+    const isInitialMount = lastFlewIdRef.current === null;
+    lastFlewIdRef.current = place.id;
+    if (isInitialMount) return;
+
     map.flyTo([place.lat, place.lng], Math.max(map.getZoom(), 14), {
       duration: 0.55,
     });
   }, [map, place?.id]);
+
   return null;
 };
 
@@ -126,7 +150,8 @@ export const MapPanel: React.FC<MapPanelProps> = ({
   activeFilter,
   onFilterChange,
   isPickingOnMap,
-  draftCoords,
+  onCancelPick,
+  droppedPin,
   onMapPick,
 }) => {
   const selectedPlace = useMemo(
@@ -146,7 +171,7 @@ export const MapPanel: React.FC<MapPanelProps> = ({
     return set;
   }, [places, activeFilter]);
 
-  const draftIcon = useMemo(() => createDraftPinIcon(), []);
+  const droppedPinIcon = useMemo(() => createDroppedPinIcon(), []);
 
   return (
     <div className="relative h-full w-full">
@@ -189,13 +214,23 @@ export const MapPanel: React.FC<MapPanelProps> = ({
             Well-Lit
           </button>
         </div>
-
-        {isPickingOnMap && (
-          <div className="pointer-events-auto rounded-full bg-forest px-3.5 py-1.5 text-xs font-medium text-paper">
-            Click anywhere on the map to set coordinates
-          </div>
-        )}
       </div>
+
+      {/* Top-Center Pick Mode Pill */}
+      {isPickingOnMap && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-[1000] -translate-x-1/2 sm:top-4">
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full border border-forest bg-forest px-3.5 py-1.5 text-xs font-medium text-paper">
+            <span>Click anywhere on the map to set location</span>
+            <button
+              type="button"
+              onClick={onCancelPick}
+              className="rounded-full border border-paper/35 px-2 py-0.5 text-[11px] font-medium text-paper transition hover:bg-paper/15"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Restrained Legend */}
       <div className="pointer-events-none absolute bottom-5 left-4 z-[1000] hidden sm:block">
@@ -219,20 +254,21 @@ export const MapPanel: React.FC<MapPanelProps> = ({
         center={PUNE_CENTER}
         zoom={13}
         scrollWheelZoom
-        className={`h-full w-full ${isPickingOnMap ? "cursor-crosshair" : ""}`}
+        className={`h-full w-full ${isPickingOnMap ? "picking-cursor" : ""}`}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
-        <MapClickHandler enabled={isPickingOnMap} onPick={onMapPick} />
+        <MapClickHandler onPick={onMapPick} />
         <FlyToSelected place={selectedPlace} />
 
-        {isPickingOnMap && (
+        {/* Temporary forest-green pin when user clicks anywhere on the map */}
+        {droppedPin && (
           <Marker
-            position={[draftCoords.lat, draftCoords.lng]}
-            icon={draftIcon}
+            position={[droppedPin.lat, droppedPin.lng]}
+            icon={droppedPinIcon}
           />
         )}
 
