@@ -6,6 +6,7 @@ import {
   fetchPlaces,
   verifyPlace,
 } from "./api";
+import { LandingPage } from "./components/LandingPage";
 import { MapPanel } from "./components/MapPanel";
 import { PlaceDetailCard } from "./components/PlaceDetailCard";
 import { UploadForm } from "./components/UploadForm";
@@ -17,6 +18,7 @@ const DEFAULT_COORDS: Coordinates = {
 };
 
 export const App: React.FC = () => {
+  const [view, setView] = useState<"landing" | "map">("landing");
   const [places, setPlaces] = useState<Place[]>([]);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [isLoadingPlaces, setIsLoadingPlaces] = useState(true);
@@ -119,14 +121,27 @@ export const App: React.FC = () => {
     setIsPickingOnMap(false);
   };
 
+  const handleOpenMap = () => {
+    setView("map");
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  };
+
+  if (view === "landing") {
+    return <LandingPage onOpenMap={handleOpenMap} />;
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink lg:h-screen lg:flex-row lg:overflow-hidden">
       {/* Left Editorial Panel */}
       <aside className="panel-scroll flex w-full shrink-0 flex-col border-b border-hairline bg-paper lg:h-full lg:w-[400px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
         <header className="sticky top-0 z-10 flex items-baseline justify-between border-b border-hairline bg-paper/95 px-6 py-4 backdrop-blur-sm">
-          <h1 className="text-base font-semibold tracking-tight text-forest">
+          <button
+            type="button"
+            onClick={() => setView("landing")}
+            className="text-base font-semibold tracking-tight text-forest transition hover:opacity-80"
+          >
             AccessAble
-          </h1>
+          </button>
           <span className="font-mono text-[11px] text-muted">Pune</span>
         </header>
 
