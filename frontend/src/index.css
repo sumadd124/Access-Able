@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Leaflet map refinements to match AccessAble civic-tech aesthetic */
+.leaflet-container {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  background-color: #ebe8de;
+  z-index: 0;
+}
+
+.leaflet-control-zoom {
+  border: 1px solid #e4e0d5 !important;
+  box-shadow: 0 2px 8px rgba(20, 54, 41, 0.08) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.leaflet-control-zoom a {
+  background-color: #fcfbf7 !important;
+  color: #143629 !important;
+  border-bottom-color: #e4e0d5 !important;
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: #f0ede3 !important;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  border: 1px solid #e4e0d5;
+  background: #fcfbf7;
+  color: #161d1a;
+  box-shadow: 0 8px 24px rgba(20, 54, 41, 0.14);
+}
+
+.leaflet-popup-tip {
+  background: #fcfbf7;
+}
+
+.accessable-pin {
+  background: transparent;
+  border: none;
+}
+
+/* Subtle custom scrollbar for left panel */
+.panel-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.panel-scroll::-webkit-scrollbar-thumb {
+  background-color: #d6d1c3;
+  border-radius: 9999px;
+}
